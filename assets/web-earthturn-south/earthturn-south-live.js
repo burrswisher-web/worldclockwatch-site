@@ -5,7 +5,8 @@
 // earthturn-live.js the differences are signs: the map turns clockwise, the numerals run clockwise, the
 // pointer, date line and wedge mirror, and the night masks are EarthTurn's in reverse order.
 //
-// <earthturn-south-live map-style="vintage|dark" zone1="jnb" zone2="scl|off" home="syd|off" at="ISO time" tz="IANA zone">
+// Plays a day by itself once in view (autoplay="day", the default; "year"; "off").
+// <earthturn-south-live map-style="vintage|dark" zone1="jnb" zone2="scl|off" home="syd|off" at="ISO time" tz="IANA zone" autoplay="day|year|off">
 (function () {
   const P = 'assets/web-earthturn-south/';
   const NIGHT = 'assets/web-earthturn/';
@@ -21,7 +22,7 @@
 
   class EarthTurnSouthLive extends HTMLElement {
     connectedCallback() {
-      if (this.built) return;
+      if (this.built) { if (this.ready) this.resume(); return; }
       this.built = true;
       this.style.display = 'block';
       this.styleName = this.getAttribute('map-style') || 'vintage';
@@ -30,6 +31,7 @@
       this.zone1 = this.getAttribute('zone1') || 'jnb';
       this.zone2 = this.getAttribute('zone2') || 'scl';
       this.home = this.getAttribute('home') || 'syd';
+      this.autoplay = this.getAttribute('autoplay') || 'day';
       this.bare = this.hasAttribute('bare');
       this.hourOffset = 0;
       this.dayOffset = 0;
@@ -54,6 +56,7 @@
         + '</div></div></div>';
       this.canvas = this.querySelector('canvas');
       this.addEventListener('input', e => {
+        this.touched = true;
         const a = e.target.getAttribute('data-act');
         if (a === 'hour' || a === 'day') this.stopSpin();
         if (a === 'hour') this.hourOffset = Number(e.target.value);
@@ -61,6 +64,7 @@
         this.draw();
       });
       this.addEventListener('click', e => {
+        this.touched = true;
         const a = e.target.getAttribute && e.target.getAttribute('data-act');
         if (a === 'vintage' || a === 'dark') { this.styleName = a; this.markButtons(); this.draw(); }
         if (a === 'spinDay') this.toggleSpin('day');
@@ -75,7 +79,13 @@
       this.markButtons();
       this.load();
     }
-    disconnectedCallback() { clearInterval(this.timer); this.stopSpin(); }
+    disconnectedCallback() { clearInterval(this.timer); this.timer = null; if (this.io) { this.io.disconnect(); this.io = null; } this.stopSpin(); }
+    // The page builder can move the face out of the page and back while it loads; start again when it returns.
+    resume() {
+      if (!this.timer && !this.fixedAt) this.timer = setInterval(() => { if (!this.spin) this.draw(); }, 1000);
+      this.draw();
+      this.autoStart();
+    }
 
     markButtons() {
       for (const b of this.querySelectorAll('button[data-act="vintage"],button[data-act="dark"]')) {
@@ -118,6 +128,19 @@
       spin.raf = requestAnimationFrame(step);
       this.markButtons();
     }
+    // Plays a day by itself once the face scrolls into view (owner, 2026-11-06), unless autoplay="off",
+    // the time is fixed with at=, or the visitor asks for reduced motion. A slider or button takes over.
+    autoStart() {
+      if (this.autoplay === 'off' || this.fixedAt) return;
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      const kind = this.autoplay === 'year' ? 'year' : 'day';
+      const start = () => { if (!this.spin && !this.touched) this.toggleSpin(kind); };
+      if (!window.IntersectionObserver) { start(); return; }
+      this.io = new IntersectionObserver(entries => {
+        if (entries.some(e => e.isIntersecting)) { this.io.disconnect(); this.io = null; start(); }
+      }, { threshold: 0.4 });
+      this.io.observe(this.canvas);
+    }
     stopSpin() {
       if (this.spin) cancelAnimationFrame(this.spin.raf);
       this.spin = null;
@@ -136,7 +159,9 @@
         this.nights = all.slice(2);
         if (!this.maps.vintage || !this.maps.dark || this.nights.some(n => !n)) { this.fallback(); return; }
         const go = () => {
+          this.ready = true;
           this.draw();
+          this.autoStart();
           if (!this.fixedAt) this.timer = setInterval(() => { if (!this.spin) this.draw(); }, 1000);
           window.addEventListener('resize', () => this.draw());
           if (window.ResizeObserver) { this.ro = new ResizeObserver(() => this.draw()); this.ro.observe(this.canvas); }

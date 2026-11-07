@@ -7,8 +7,10 @@
 // home dot, plum and orange zone dots with no zone text, the moon at one of nineteen spots, a gold band from the 9 to
 // the 17, a flat rim bar in each dot's colour at that place's clock time. Eclipse paths are not drawn here.
 //
-// <terrafirma-live map-style="dark|vintage" home="mtx|off" zone1="ind|off" zone2="off|nyc" datechange="line|tint|labels"
-//                  moon="h15..h9|off" office="w917|w818|off" at="ISO time" tz="IANA zone">
+// Plays a day by itself once in view (autoplay="day", the default; "year"; "off").
+// controls="off" draws the face alone, filling its box.
+// <terrafirma-live map-style="dark|vintage" home="mtx|off" zone1="nyc|off" zone2="den|off" datechange="line|tint|labels"
+//                  moon="h8|h15..h9|off" office="w917|w818|off" at="ISO time" tz="IANA zone" autoplay="day|year|off">
 (function () {
   const PT = 'assets/web-terrafirma/', PE = 'assets/web-earthturn/';
   const G = 450, C = 225;
@@ -26,24 +28,28 @@
 
   class TerraFirmaLive extends HTMLElement {
     connectedCallback() {
-      if (this.built) return;
+      if (this.built) { if (this.ready) this.resume(); return; }
       this.built = true;
       this.style.display = 'block';
       this.styleName = this.getAttribute('map-style') || 'dark';
       this.fixedAt = this.getAttribute('at') || null;
       this.fixedTz = this.getAttribute('tz') || null;
       this.home = this.getAttribute('home') || 'mtx';
-      this.zone1 = this.getAttribute('zone1') || 'ind';
-      this.zone2 = this.getAttribute('zone2') || 'off';
+      this.zone1 = this.getAttribute('zone1') || 'nyc';
+      this.zone2 = this.getAttribute('zone2') || 'den';
       this.datechange = this.getAttribute('datechange') || 'line';
-      this.moon = this.getAttribute('moon') || 'h15';
+      this.moon = this.getAttribute('moon') || 'h8';
       this.office = this.getAttribute('office') || 'w917';
+      this.autoplay = this.getAttribute('autoplay') || 'day';
+      // controls="off": the face alone, filling its box, for the top of the Terra Firma page (2026-11-07, as EarthTurn's home hero)
+      this.bare = this.getAttribute('controls') === 'off';
       this.hourOffset = 0;
       this.dayOffset = 0;
       const pill = "cursor:pointer; border:1px solid #2B3D49; background:#0E1720; color:#EAF2F5; padding:7px 14px; border-radius:999px; font:inherit";
       const ghost = "cursor:pointer; border:1px solid #2B3D49; background:transparent; color:#93A2AD; padding:6px 12px; border-radius:6px; font:inherit";
       const select = "cursor:pointer; border:1px solid #2B3D49; background:#0E1720; color:#EAF2F5; padding:6px 10px; border-radius:6px; font:inherit; max-width:100%";
-      this.innerHTML = '<div style="display:grid; justify-items:center; gap:16px">'
+      if (this.bare) this.innerHTML = '<canvas role="img" aria-label="Terra Firma watch face, drawn live and turning through a day" style="width:100%; aspect-ratio:1; border-radius:50%; display:block; background:#1A2530"></canvas>';
+      else this.innerHTML = '<div style="display:grid; justify-items:center; gap:16px">'
         + '<canvas role="img" aria-label="Terra Firma watch face, drawn live" style="width:min(340px,84vw); aspect-ratio:1; border-radius:50%; display:block; background:#1A2530"></canvas>'
         + '<div style="display:flex; gap:10px; flex-wrap:wrap; justify-content:center; font-family:' + MONO + '; font-size:12px">'
         + '<button data-act="dark" style="' + pill + '">Dark</button>'
@@ -63,6 +69,7 @@
         + '</div></div></div>';
       this.canvas = this.querySelector('canvas');
       this.addEventListener('input', e => {
+        this.touched = true;
         const a = e.target.getAttribute('data-act');
         if (a === 'hour' || a === 'day') this.stopSpin();
         if (a === 'hour') this.hourOffset = Number(e.target.value);
@@ -71,6 +78,7 @@
         this.draw();
       });
       this.addEventListener('click', e => {
+        this.touched = true;
         const a = e.target.getAttribute && e.target.getAttribute('data-act');
         if (a === 'vintage' || a === 'dark') { this.styleName = a; this.markButtons(); this.draw(); }
         if (a === 'spinDay') this.toggleSpin('day');
@@ -85,7 +93,13 @@
       this.markButtons();
       this.load();
     }
-    disconnectedCallback() { clearInterval(this.timer); this.stopSpin(); }
+    disconnectedCallback() { clearInterval(this.timer); this.timer = null; if (this.io) { this.io.disconnect(); this.io = null; } this.stopSpin(); }
+    // The page builder can move the face out of the page and back while it loads; start again when it returns.
+    resume() {
+      if (!this.timer && !this.fixedAt) this.timer = setInterval(() => { if (!this.spin) this.draw(); }, 1000);
+      this.draw();
+      this.autoStart();
+    }
 
     markButtons() {
       for (const b of this.querySelectorAll('button[data-act="vintage"],button[data-act="dark"]')) {
@@ -119,8 +133,9 @@
     }
 
     syncSliders() {
-      this.querySelector('[data-act="hour"]').value = this.hourOffset;
-      this.querySelector('[data-act="day"]').value = this.dayOffset;
+      const h = this.querySelector('[data-act="hour"]'), d = this.querySelector('[data-act="day"]');
+      if (h) h.value = this.hourOffset;
+      if (d) d.value = this.dayOffset;
     }
 
     // A day in 20 s, a year in 30 s, looping; the sliders follow.
@@ -142,6 +157,19 @@
       this.spin = spin;
       spin.raf = requestAnimationFrame(step);
       this.markButtons();
+    }
+    // Plays a day by itself once the face scrolls into view (owner, 2026-11-07, as EarthTurn), unless autoplay="off",
+    // the time is fixed with at=, or the visitor asks for reduced motion. A slider, select or button takes over.
+    autoStart() {
+      if (this.autoplay === 'off' || this.fixedAt) return;
+      if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      const kind = this.autoplay === 'year' ? 'year' : 'day';
+      const start = () => { if (!this.spin && !this.touched) this.toggleSpin(kind); };
+      if (!window.IntersectionObserver) { start(); return; }
+      this.io = new IntersectionObserver(entries => {
+        if (entries.some(e => e.isIntersecting)) { this.io.disconnect(); this.io = null; start(); }
+      }, { threshold: 0.4 });
+      this.io.observe(this.canvas);
     }
     stopSpin() {
       if (this.spin) cancelAnimationFrame(this.spin.raf);
@@ -169,7 +197,9 @@
         if (!this.maps.vintage || !this.maps.dark || this.nights.some(n => !n)) { this.fallback(); return; }
         this.fillHomes();
         const go = () => {
+          this.ready = true;
           this.draw();
+          this.autoStart();
           this.timer = setInterval(() => { if (!this.spin) this.draw(); }, 1000);
           window.addEventListener('resize', () => this.draw());
           if (window.ResizeObserver) { this.ro = new ResizeObserver(() => this.draw()); this.ro.observe(this.canvas); }
@@ -186,6 +216,7 @@
       img.alt = 'Terra Firma watch face';
       img.style.cssText = 'width:min(340px,84vw); aspect-ratio:1; border-radius:50%; display:block';
       c.replaceWith(img);
+      if (this.bare) { img.style.cssText = 'width:100%; aspect-ratio:1; border-radius:50%; display:block'; clearInterval(this.timer); this.stopSpin(); return; }
       const note = document.createElement('p');
       note.textContent = 'The live view could not load, so this is a photograph of the face.';
       note.style.cssText = "font-family:" + MONO + "; font-size:12px; color:#7E8D97; margin:0; text-align:center";
